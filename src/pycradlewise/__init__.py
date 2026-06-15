@@ -8,7 +8,6 @@ from .models import CradlewiseCradle, SleepAnalytics
 from .mqtt import CradlewiseMqtt
 from .video import (
     CradlewiseVideoClient,
-    CradlewiseVideoStreamClient,
     build_ws_auth_headers,
 )
 
@@ -23,7 +22,6 @@ __all__ = [
     "CradlewiseAuthError",
     "CradlewiseMqtt",
     "CradlewiseVideoClient",
-    "CradlewiseVideoStreamClient",
     "SleepAnalytics",
     "build_ws_auth_headers",
     "get_app_config",

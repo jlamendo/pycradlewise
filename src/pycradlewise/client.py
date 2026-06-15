@@ -205,18 +205,6 @@ class CradlewiseClient:
             return data["device_config"]
         return data
 
-    async def get_janus_client_config(self, cradle_id: str) -> dict[str, Any]:
-        """Get the MQTT-tunneled Janus streaming config for a cradle's live stream.
-
-        Mirrors the app's ``getJanusClientConfig`` → ``GET /cradles/{id}/videoStream``.
-        Returns the JanusClientConfig dict: ``stream_id``, ``pin``,
-        ``session_topic_prefix``, ``janus_request_topic``, ``janus_response_topic``.
-        This is the older/most-deployed path (Janus signaling over AWS IoT MQTT,
-        ``janus.plugin.streaming``); newer firmware may instead use
-        :meth:`get_video_room_details`.
-        """
-        return await self._api_request("GET", f"/cradles/{cradle_id}/videoStream")
-
     async def update_cradle(self, cradle: CradlewiseCradle) -> None:
         """Fetch and apply the latest state for a cradle."""
         try:

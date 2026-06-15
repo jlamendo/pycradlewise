@@ -82,13 +82,3 @@ async def provision_device(
                 _LOGGER.debug("group_ca_cert download skipped: %s", err)
 
     return device_id, cert_pem, key_pem, ca_pem
-
-
-async def get_device_certs(
-    client: CradlewiseClient, baby_id: int | str, device_name: str
-) -> tuple[bytes, bytes, bytes | None]:
-    """Provision + download (cert_pem, key_pem, ca_pem|None) for the IoT mTLS connection."""
-    _device_id, cert_pem, key_pem, ca_pem = await provision_device(
-        client, baby_id, device_name
-    )
-    return cert_pem, key_pem, ca_pem
