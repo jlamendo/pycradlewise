@@ -21,31 +21,27 @@ def app_config():
 
 @pytest.fixture
 def sample_shadow_state():
-    """Return a realistic cradle shadow state."""
+    """Return a realistic cradle device-shadow ``state.reported`` document.
+
+    Mirrors the real crib shadow: camelCase keys, ``detectedCradleMode`` /
+    ``userSetCradleMode`` (no bare ``mode``), audio under ``soundSynth``, light as
+    ``indicatorBrightness``, and a ``meta`` block carrying ``software_version``.
+    """
     return {
         "babyPresent": True,
-        "babySleepState": "sleeping",
+        "babySleepState": 3,
         "babySleepPhase": "4",
         "babySleepPhaseV2": {"eventValue": 4, "durationStartTime": "2026-03-16T01:00:00Z", "eventStartTime": "2026-03-16T00:30:00Z"},
-        "babyNeedsAttention": False,
-        "babyNeedsHelp": False,
-        "isCribHelping": True,
-        "loudSoundDetected": False,
-        "insideSleepSchedule": True,
-        "insideSoothingWindow": False,
-        "rockingNotEffective": False,
-        "mode": "Normal",
-        "bounceMode": "auto",
-        "bounceSetting": "medium",
-        "responsivitySetting": "normal",
-        "musicMode": "lullaby",
-        "actuator": {"on": True, "amplitude": 3, "style": "gentle", "duration": 120},
-        "music": {"play": True, "volume": 5, "mood": "calm", "repeat": True, "adaptiveVolume": True},
-        "light": {"lightOn": True, "lightIntensity": 40, "indicatorBrightness": 10, "indicatorBrightnessMode": "auto"},
-        "deviceStatus": {"batteryLife": 95, "charging": False, "supplyRemoved": False, "uptimeTotal": 86400},
-        "sleepTime": "2026-03-16T00:30:00Z",
-        "wakeUpTime": "2026-03-16T07:00:00Z",
-        "keepMusicOnDuringSleep": True,
+        "detectedCradleMode": "Normal",
+        "userSetCradleMode": "Normal",
+        "bounceMode": 0,
+        "bounceSetting": 3,
+        "responsivitySetting": 9,
+        "musicMode": 1,
+        "actuator": {"on": True, "amplitude": 3, "bounceSuperGentle": True, "duration": 30},
+        "soundSynth": {"play": True, "volume": 5, "trackName": "Calming Rain", "color": "white"},
+        "light": {"indicatorBrightness": 40, "indicatorBrightnessMode": "auto"},
+        "meta": {"software_version": "0.2.71", "rootfs_version": "1.2.3", "timezone": "America/New_York"},
     }
 
 

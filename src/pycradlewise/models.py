@@ -8,6 +8,38 @@ from typing import Any
 from .const import SLEEP_PHASE_MAP
 
 
+def shadow_get(state: dict[str, Any], path: str) -> Any:
+    """Read a dotted-path value out of a shadow ``state`` dict.
+
+    ``shadow_get(state, "actuator.amplitude")`` returns ``state["actuator"]["amplitude"]``
+    or ``None`` if any segment is missing or not a dict.
+    """
+    cur: Any = state
+    for part in path.split("."):
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(part)
+    return cur
+
+
+def shadow_desired(path: str, value: Any) -> dict[str, Any]:
+    """Build a nested desired-update dict from a dotted path and value.
+
+    ``shadow_desired("actuator.amplitude", 5)`` → ``{"actuator": {"amplitude": 5}}``.
+    Mirrors the per-field payloads the official app publishes (e.g. it wraps an
+    ``amplitude`` change as ``{"actuator": {"amplitude": v}}``).
+    """
+    parts = path.split(".")
+    out: dict[str, Any] = {}
+    cur = out
+    for part in parts[:-1]:
+        nxt: dict[str, Any] = {}
+        cur[part] = nxt
+        cur = nxt
+    cur[parts[-1]] = value
+    return out
+
+
 @dataclass
 class CradlewiseCradle:
     """Represents a Cradlewise crib."""
@@ -34,36 +66,10 @@ class CradlewiseCradle:
         return self.state.get("babySleepPhase")
 
     @property
-    def baby_needs_attention(self) -> bool | None:
-        return self.state.get("babyNeedsAttention")
-
-    @property
-    def baby_needs_help(self) -> bool | None:
-        return self.state.get("babyNeedsHelp")
-
-    @property
-    def is_crib_helping(self) -> bool | None:
-        return self.state.get("isCribHelping")
-
-    @property
-    def loud_sound_detected(self) -> bool | None:
-        return self.state.get("loudSoundDetected")
-
-    @property
-    def inside_sleep_schedule(self) -> bool | None:
-        return self.state.get("insideSleepSchedule")
-
-    @property
-    def inside_soothing_window(self) -> bool | None:
-        return self.state.get("insideSoothingWindow")
-
-    @property
-    def rocking_not_effective(self) -> bool | None:
-        return self.state.get("rockingNotEffective")
-
-    @property
     def cradle_mode(self) -> str | None:
-        return self.state.get("mode")
+        return self.state.get("detectedCradleMode") or self.state.get(
+            "userSetCradleMode"
+        )
 
     @property
     def bounce_mode(self) -> str | None:
@@ -96,7 +102,9 @@ class CradlewiseCradle:
 
     @property
     def music(self) -> dict[str, Any]:
-        return self.state.get("music") or {}
+        # The crib's shadow exposes audio under "soundSynth" (play/volume/trackName/…),
+        # not a "music" object.
+        return self.state.get("soundSynth") or {}
 
     @property
     def music_playing(self) -> bool | None:
@@ -108,46 +116,14 @@ class CradlewiseCradle:
         return int(val) if val is not None else None
 
     @property
-    def music_mood(self) -> str | None:
-        return self.music.get("mood")
-
-    @property
     def light(self) -> dict[str, Any]:
         return self.state.get("light") or {}
 
     @property
-    def light_on(self) -> bool | None:
-        return self.light.get("lightOn")
-
-    @property
     def light_intensity(self) -> int | None:
-        val = self.light.get("lightIntensity")
+        # The crib's shadow exposes the indicator-LED brightness, not a nightlight level.
+        val = self.light.get("indicatorBrightness")
         return int(val) if val is not None else None
-
-    @property
-    def device_status(self) -> dict[str, Any]:
-        return self.state.get("deviceStatus") or {}
-
-    @property
-    def battery_life(self) -> int | None:
-        val = self.device_status.get("batteryLife")
-        return int(val) if val is not None else None
-
-    @property
-    def charging(self) -> bool | None:
-        return self.device_status.get("charging")
-
-    @property
-    def supply_removed(self) -> bool | None:
-        return self.device_status.get("supplyRemoved")
-
-    @property
-    def sleep_time(self) -> str | None:
-        return self.state.get("sleepTime")
-
-    @property
-    def wake_up_time(self) -> str | None:
-        return self.state.get("wakeUpTime")
 
     @property
     def sleep_phase_raw(self) -> int | None:
@@ -170,6 +146,10 @@ class CradlewiseCradle:
         if raw is not None:
             return SLEEP_PHASE_MAP.get(raw, f"unknown ({raw})")
         return self.state.get("babySleepPhase")
+
+    def get_value(self, path: str) -> Any:
+        """Read a dotted-path value from this cradle's shadow state."""
+        return shadow_get(self.state, path)
 
     def update_state(self, new_state: dict[str, Any]) -> None:
         """Merge partial state update (from MQTT delta)."""

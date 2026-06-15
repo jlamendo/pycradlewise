@@ -149,6 +149,62 @@ class CradlewiseClient:
     async def get_firmware_data(self, cradle_id: str) -> dict[str, Any]:
         return await self._api_request("GET", f"/cradles/{cradle_id}/firmwareData")
 
+    async def get_video_room_details(
+        self, cradle_id: str, device_id: str
+    ) -> dict[str, Any]:
+        """Get the Janus video-room connection details for a cradle's live stream.
+
+        Mirrors the app's ``GET /cradles/{cradleId}/videoRoom?deviceId=...`` call.
+        Returns the raw VideoRoomResponse dict with keys:
+        ``lb_endpoint`` (Janus WebSocket URL), ``room_id``, ``pin``, ``opaque_id``,
+        ``video_room_auth_secret``, ``wait_for_cradle_secs``, ``wait_for_frames_secs``.
+        These feed pycradlewise.video.CradlewiseVideoClient.
+        """
+        return await self._api_request(
+            "GET",
+            f"/cradles/{cradle_id}/videoRoom",
+            params={"deviceId": device_id},
+        )
+
+    async def fetch_device_certs(
+        self,
+        baby_id: int | str,
+        device_id: str,
+        *,
+        fcm_token: str = "",
+        device_info: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Provision/fetch this account's AWS IoT device certificate config.
+
+        Mirrors the app's ``fetchDeviceCertsV3`` → ``POST /cradles/pairedUsers/v3``.
+        Returns the ``device_config`` dict: ``s3_bucket``, ``s3_object_keys``
+        (``[0]`` = client cert PEM, ``[1]`` = private key PEM), ``group_ca_cert``,
+        ``device_id``, ``cradle_id``, etc. The cert objects live in the account's
+        ``cradlewise-device-certs`` S3 bucket and authorize the IoT (Janus) mTLS
+        connection. Registers ``device_id`` against the account (use a stable id).
+        """
+        device = device_info or {
+            "registration_date": datetime.now(timezone.utc).isoformat(),
+            "app_version": "1.0.0",
+            "country": "US",
+            "os": "android",
+            "device_name": device_id,
+            "os_version": "13",
+            "timezone": "UTC",
+            "type": "phone",  # device_type enum: "phone"/"tablet" (NOT "mobile")
+            "resolution": "1080x1920",
+        }
+        body = {
+            "email_id": self._auth.email,
+            "baby_id": int(baby_id),
+            "fcm_token": fcm_token,
+            "device": device,
+        }
+        data = await self._api_request("POST", "/cradles/pairedUsers/v3", body=body)
+        if isinstance(data, dict) and "device_config" in data:
+            return data["device_config"]
+        return data
+
     async def update_cradle(self, cradle: CradlewiseCradle) -> None:
         """Fetch and apply the latest state for a cradle."""
         try:

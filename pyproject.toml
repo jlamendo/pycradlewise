@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pycradlewise"
-version = "0.3.1"
+version = "0.5.0"
 description = "Async Python client for the Cradlewise Smart Crib API"
 readme = "README.md"
 license = {text = "MIT"}
@@ -30,6 +30,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio", "aioresponses"]
+video = ["aiortc>=1.6.0", "av>=10.0.0"]
 
 [project.urls]
 Homepage = "https://github.com/jlamendo/pycradlewise"
