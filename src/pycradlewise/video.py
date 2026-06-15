@@ -117,9 +117,10 @@ class CradlewiseVideoClient:
 
         client = CradlewiseClient(auth)
         video = CradlewiseVideoClient(client, cradle_id)
-        track = await video.start()          # waits until the media track arrives
+        track = await video.start()          # waits until the video track arrives
         frame = await track.recv()           # aiortc VideoFrame (decoded)
-        ...
+        if video.audio_track:                # audio is published in the same stream
+            ...                              # re-publish video.audio_track too
         await video.stop()
     """
 
@@ -164,6 +165,11 @@ class CradlewiseVideoClient:
         self._ice_ready: bool = False
         self._track_ready: asyncio.Future | None = None
         self.track: Any = None
+        # The cradle publishes audio in the same Janus stream as video; the Android
+        # app simply gates playback with a local mute (AudioTrack.setEnabled). We
+        # keep the received audio track here so callers can re-publish it. It stays
+        # None when Janus's offer carries no audio m-line.
+        self.audio_track: Any = None
 
     # ── public API ────────────────────────────────────────────────────────
 
@@ -348,6 +354,8 @@ class CradlewiseVideoClient:
             _LOGGER.info("Received %s track from cradle", track.kind)
             if track.kind == "video" and not self._track_ready.done():
                 self._track_ready.set_result(track)
+            elif track.kind == "audio":
+                self.audio_track = track
             if self._on_track:
                 self._on_track(track)
 
