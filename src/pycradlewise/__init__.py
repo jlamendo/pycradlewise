@@ -6,6 +6,11 @@ from .client import CradlewiseClient
 from .exceptions import CradlewiseApiError, CradlewiseAuthError, CradlewiseError
 from .models import CradlewiseCradle, SleepAnalytics
 from .mqtt import CradlewiseMqtt
+from .video import (
+    CradlewiseVideoClient,
+    CradlewiseVideoStreamClient,
+    build_ws_auth_headers,
+)
 
 __all__ = [
     "AppConfig",
@@ -17,7 +22,10 @@ __all__ = [
     "CradlewiseApiError",
     "CradlewiseAuthError",
     "CradlewiseMqtt",
+    "CradlewiseVideoClient",
+    "CradlewiseVideoStreamClient",
     "SleepAnalytics",
+    "build_ws_auth_headers",
     "get_app_config",
     "refresh_app_config",
 ]
