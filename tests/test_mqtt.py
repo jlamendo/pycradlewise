@@ -2,11 +2,18 @@
 
 import asyncio
 import json
-from unittest.mock import MagicMock, patch, AsyncMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from pycradlewise.mqtt import CradlewiseMqtt, MQTT_AVAILABLE
+
+CONNECT_KW = dict(
+    cert_pem=b"-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n",
+    key_pem=b"-----BEGIN RSA PRIVATE KEY-----\nx\n-----END RSA PRIVATE KEY-----\n",
+    device_id="dev-1",
+    iot_endpoint="test-endpoint.iot.us-east-1.amazonaws.com",
+)
 
 
 class TestCradlewiseMqtt:
@@ -20,14 +27,17 @@ class TestCradlewiseMqtt:
     async def test_connect_without_awsiotsdk(self):
         mqtt = CradlewiseMqtt()
         with patch("pycradlewise.mqtt.MQTT_AVAILABLE", False):
-            await mqtt.connect("ak", "sk", "token", ["c1"], lambda cid, state: None)
+            await mqtt.connect(
+                cradle_ids=["c1"], on_state_update=lambda cid, state: None, **CONNECT_KW
+            )
         assert mqtt._connected is False
 
     @pytest.mark.asyncio
     @pytest.mark.skipif(not MQTT_AVAILABLE, reason="awsiotsdk not installed")
     async def test_connect_without_endpoint(self):
         mqtt = CradlewiseMqtt()
-        await mqtt.connect("ak", "sk", "token", ["c1"], lambda cid, state: None)
+        kw = {**CONNECT_KW, "iot_endpoint": None}
+        await mqtt.connect(cradle_ids=["c1"], on_state_update=lambda cid, state: None, **kw)
         assert mqtt._connected is False
 
     @pytest.mark.asyncio
@@ -44,15 +54,15 @@ class TestCradlewiseMqtt:
 
         with patch.object(mqtt, "_build_connection", return_value=mock_connection):
             await mqtt.connect(
-                "ak", "sk", "token", ["cradle-1"], lambda cid, state: None,
-                iot_endpoint="test-endpoint.iot.us-east-1.amazonaws.com",
+                cradle_ids=["cradle-1"], on_state_update=lambda cid, state: None,
+                **CONNECT_KW,
             )
 
         assert mqtt._connected is True
         assert mqtt.available is True
-        # Should subscribe to 2 topics per cradle (shadow + state)
+        # Two shadow topics per cradle (get/accepted + update/accepted)
         assert mock_connection.subscribe.call_count == 2
-        # Should publish shadow get request
+        # One shadow/get request per cradle
         assert mock_connection.publish.call_count == 1
 
     @pytest.mark.asyncio
@@ -67,8 +77,7 @@ class TestCradlewiseMqtt:
 
         with patch.object(mqtt, "_build_connection", return_value=mock_connection):
             await mqtt.connect(
-                "ak", "sk", "token", ["c1"], lambda cid, state: None,
-                iot_endpoint="test-endpoint.iot.us-east-1.amazonaws.com",
+                cradle_ids=["c1"], on_state_update=lambda cid, state: None, **CONNECT_KW
             )
 
         assert mqtt._connected is False
@@ -87,6 +96,7 @@ class TestCradlewiseMqtt:
 
         await mqtt.disconnect()
         assert mqtt._connected is False
+        assert mqtt._connection is None
         mock_connection.disconnect.assert_called_once()
 
     @pytest.mark.asyncio
@@ -110,8 +120,7 @@ class TestCradlewiseMqtt:
 
         with patch.object(mqtt, "_build_connection", return_value=mock_connection):
             await mqtt.reconnect(
-                "ak", "sk", "token", ["c1"], lambda cid, state: None,
-                iot_endpoint="test-endpoint.iot.us-east-1.amazonaws.com",
+                cradle_ids=["c1"], on_state_update=lambda cid, state: None, **CONNECT_KW
             )
 
         mock_connection.disconnect.assert_called_once()
@@ -126,13 +135,26 @@ class TestCradlewiseMqtt:
     def test_on_resumed(self):
         mqtt = CradlewiseMqtt()
         mqtt._connected = False
+        # session retained → connected, no resubscribe needed
         mqtt._on_resumed(None, 0, True)
         assert mqtt._connected is True
+
+    def test_extract_reported_get_accepted(self):
+        data = {"state": {"reported": {"babyPresent": True}}}
+        assert CradlewiseMqtt._extract_reported(
+            "$aws/things/c1/shadow/get/accepted", data
+        ) == {"babyPresent": True}
+
+    def test_extract_reported_update_delta(self):
+        data = {"state": {"reported": {"babySleepState": 3}}, "version": 7}
+        assert CradlewiseMqtt._extract_reported(
+            "$aws/things/c1/shadow/update/accepted", data
+        ) == {"babySleepState": 3}
 
     @pytest.mark.asyncio
     @pytest.mark.skipif(not MQTT_AVAILABLE, reason="awsiotsdk not installed")
     async def test_subscribe_callback_parses_shadow(self):
-        """Test that MQTT message callback correctly parses shadow responses."""
+        """The MQTT message callback parses shadow payloads and dispatches to the loop."""
         mqtt = CradlewiseMqtt()
         mqtt._loop = asyncio.get_running_loop()
 
@@ -142,65 +164,31 @@ class TestCradlewiseMqtt:
             received["cradle_id"] = cradle_id
             received["state"] = state
 
+        mqtt._on_state_update = on_update
         mock_connection = MagicMock()
         mock_future = MagicMock()
         mock_future.result.return_value = None
         mqtt._connection = mock_connection
 
         callbacks = []
+
         def fake_subscribe(topic, qos, callback):
             callbacks.append(callback)
             return (mock_future, 1)
+
         mock_connection.subscribe.side_effect = fake_subscribe
-        mock_connection.publish.return_value = (mock_future, 1)
 
-        await mqtt._subscribe_cradle("cradle-1", on_update)
+        await mqtt._subscribe_cradle("cradle-1")
 
-        shadow_payload = json.dumps({
-            "state": {
-                "reported": {"babyPresent": True, "mode": "Normal"}
-            }
-        }).encode()
-
-        callbacks[0]("$aws/things/cradle-1/shadow/get/accepted", shadow_payload)
-        # call_soon_threadsafe schedules but needs a tick to execute
-        await asyncio.sleep(0)
+        payload = json.dumps(
+            {"state": {"reported": {"babyPresent": True, "detectedCradleMode": "Normal"}}}
+        ).encode()
+        callbacks[0]("$aws/things/cradle-1/shadow/get/accepted", payload)
+        await asyncio.sleep(0)  # let call_soon_threadsafe run
 
         assert received["cradle_id"] == "cradle-1"
         assert received["state"]["babyPresent"] is True
-        assert received["state"]["mode"] == "Normal"
-
-    @pytest.mark.asyncio
-    @pytest.mark.skipif(not MQTT_AVAILABLE, reason="awsiotsdk not installed")
-    async def test_subscribe_callback_parses_direct_state(self):
-        """Test that MQTT message callback handles direct state messages."""
-        mqtt = CradlewiseMqtt()
-        mqtt._loop = asyncio.get_running_loop()
-
-        received = {}
-
-        def on_update(cradle_id, state):
-            received["state"] = state
-
-        mock_connection = MagicMock()
-        mock_future = MagicMock()
-        mock_future.result.return_value = None
-        mqtt._connection = mock_connection
-
-        callbacks = []
-        def fake_subscribe(topic, qos, callback):
-            callbacks.append(callback)
-            return (mock_future, 1)
-        mock_connection.subscribe.side_effect = fake_subscribe
-        mock_connection.publish.return_value = (mock_future, 1)
-
-        await mqtt._subscribe_cradle("cradle-1", on_update)
-
-        direct_payload = json.dumps({"babyPresent": False}).encode()
-        callbacks[1]("cradle-1/cradle_state", direct_payload)
-        await asyncio.sleep(0)
-
-        assert received["state"]["babyPresent"] is False
+        assert received["state"]["detectedCradleMode"] == "Normal"
 
     @pytest.mark.asyncio
     @pytest.mark.skipif(not MQTT_AVAILABLE, reason="awsiotsdk not installed")
@@ -208,6 +196,7 @@ class TestCradlewiseMqtt:
         """Callback should not crash on invalid JSON."""
         mqtt = CradlewiseMqtt()
         mqtt._loop = asyncio.get_running_loop()
+        mqtt._on_state_update = lambda cid, state: None
 
         mock_connection = MagicMock()
         mock_future = MagicMock()
@@ -215,23 +204,26 @@ class TestCradlewiseMqtt:
         mqtt._connection = mock_connection
 
         callbacks = []
-        mock_connection.subscribe.side_effect = lambda topic, qos, callback: (callbacks.append(callback), (mock_future, 1))[1]
-        mock_connection.publish.return_value = (mock_future, 1)
+        mock_connection.subscribe.side_effect = (
+            lambda topic, qos, callback: (callbacks.append(callback), (mock_future, 1))[1]
+        )
 
-        await mqtt._subscribe_cradle("c1", lambda cid, state: None)
-        # Should not raise
-        callbacks[0]("topic", b"not json")
+        await mqtt._subscribe_cradle("c1")
+        callbacks[0]("topic", b"not json")  # Should not raise
 
     @pytest.mark.skipif(not MQTT_AVAILABLE, reason="awsiotsdk not installed")
     def test_build_connection(self):
         mqtt = CradlewiseMqtt()
-        mqtt._endpoint = "test-endpoint.iot.us-east-1.amazonaws.com"
         with patch("pycradlewise.mqtt.mqtt_connection_builder") as mock_builder:
-            mock_builder.websockets_with_default_aws_signing.return_value = MagicMock()
-            conn = mqtt._build_connection("ak", "sk", "token")
+            mock_builder.mtls_from_bytes.return_value = MagicMock()
+            mqtt._build_connection(
+                CONNECT_KW["cert_pem"], CONNECT_KW["key_pem"], "dev-1",
+                "test-endpoint.iot.us-east-1.amazonaws.com",
+            )
 
-            mock_builder.websockets_with_default_aws_signing.assert_called_once()
-            kwargs = mock_builder.websockets_with_default_aws_signing.call_args[1]
+            mock_builder.mtls_from_bytes.assert_called_once()
+            kwargs = mock_builder.mtls_from_bytes.call_args[1]
             assert kwargs["endpoint"] == "test-endpoint.iot.us-east-1.amazonaws.com"
-            assert kwargs["region"] == "us-east-1"
+            assert kwargs["port"] == 8883
+            assert kwargs["client_id"] == "dev-1"
             assert kwargs["clean_session"] is True

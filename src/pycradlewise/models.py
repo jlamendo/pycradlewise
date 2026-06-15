@@ -34,36 +34,10 @@ class CradlewiseCradle:
         return self.state.get("babySleepPhase")
 
     @property
-    def baby_needs_attention(self) -> bool | None:
-        return self.state.get("babyNeedsAttention")
-
-    @property
-    def baby_needs_help(self) -> bool | None:
-        return self.state.get("babyNeedsHelp")
-
-    @property
-    def is_crib_helping(self) -> bool | None:
-        return self.state.get("isCribHelping")
-
-    @property
-    def loud_sound_detected(self) -> bool | None:
-        return self.state.get("loudSoundDetected")
-
-    @property
-    def inside_sleep_schedule(self) -> bool | None:
-        return self.state.get("insideSleepSchedule")
-
-    @property
-    def inside_soothing_window(self) -> bool | None:
-        return self.state.get("insideSoothingWindow")
-
-    @property
-    def rocking_not_effective(self) -> bool | None:
-        return self.state.get("rockingNotEffective")
-
-    @property
     def cradle_mode(self) -> str | None:
-        return self.state.get("mode")
+        return self.state.get("detectedCradleMode") or self.state.get(
+            "userSetCradleMode"
+        )
 
     @property
     def bounce_mode(self) -> str | None:
@@ -96,7 +70,9 @@ class CradlewiseCradle:
 
     @property
     def music(self) -> dict[str, Any]:
-        return self.state.get("music") or {}
+        # The crib's shadow exposes audio under "soundSynth" (play/volume/trackName/…),
+        # not a "music" object.
+        return self.state.get("soundSynth") or {}
 
     @property
     def music_playing(self) -> bool | None:
@@ -108,46 +84,14 @@ class CradlewiseCradle:
         return int(val) if val is not None else None
 
     @property
-    def music_mood(self) -> str | None:
-        return self.music.get("mood")
-
-    @property
     def light(self) -> dict[str, Any]:
         return self.state.get("light") or {}
 
     @property
-    def light_on(self) -> bool | None:
-        return self.light.get("lightOn")
-
-    @property
     def light_intensity(self) -> int | None:
-        val = self.light.get("lightIntensity")
+        # The crib's shadow exposes the indicator-LED brightness, not a nightlight level.
+        val = self.light.get("indicatorBrightness")
         return int(val) if val is not None else None
-
-    @property
-    def device_status(self) -> dict[str, Any]:
-        return self.state.get("deviceStatus") or {}
-
-    @property
-    def battery_life(self) -> int | None:
-        val = self.device_status.get("batteryLife")
-        return int(val) if val is not None else None
-
-    @property
-    def charging(self) -> bool | None:
-        return self.device_status.get("charging")
-
-    @property
-    def supply_removed(self) -> bool | None:
-        return self.device_status.get("supplyRemoved")
-
-    @property
-    def sleep_time(self) -> str | None:
-        return self.state.get("sleepTime")
-
-    @property
-    def wake_up_time(self) -> str | None:
-        return self.state.get("wakeUpTime")
 
     @property
     def sleep_phase_raw(self) -> int | None:
