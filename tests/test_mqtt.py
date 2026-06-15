@@ -60,8 +60,8 @@ class TestCradlewiseMqtt:
 
         assert mqtt._connected is True
         assert mqtt.available is True
-        # Two shadow topics per cradle (get/accepted + update/accepted)
-        assert mock_connection.subscribe.call_count == 2
+        # Three shadow topics per cradle (get/accepted + update/accepted + update/rejected)
+        assert mock_connection.subscribe.call_count == 3
         # One shadow/get request per cradle
         assert mock_connection.publish.call_count == 1
 
@@ -138,6 +138,41 @@ class TestCradlewiseMqtt:
         # session retained → connected, no resubscribe needed
         mqtt._on_resumed(None, 0, True)
         assert mqtt._connected is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.skipif(not MQTT_AVAILABLE, reason="awsiotsdk not installed")
+    async def test_publish_desired_wraps_state_desired(self):
+        """publish_desired sends {"state":{"desired":...}} to the cradle's shadow/update."""
+        mqtt = CradlewiseMqtt()
+        mqtt._connected = True
+        mock_connection = MagicMock()
+        mock_future = MagicMock()
+        mock_future.result.return_value = None
+        mock_connection.publish.return_value = (mock_future, 1)
+        mqtt._connection = mock_connection
+
+        ok = await mqtt.publish_desired("cradle-1", {"actuator": {"on": True}})
+
+        assert ok is True
+        kwargs = mock_connection.publish.call_args[1]
+        assert kwargs["topic"] == "$aws/things/cradle-1/shadow/update"
+        assert json.loads(kwargs["payload"]) == {
+            "state": {"desired": {"actuator": {"on": True}}}
+        }
+
+    @pytest.mark.asyncio
+    async def test_publish_desired_when_not_connected(self):
+        mqtt = CradlewiseMqtt()
+        assert await mqtt.publish_desired("c1", {"x": 1}) is False
+
+    def test_rejected_callback_does_not_dispatch_state(self):
+        """A rejected payload must never be merged into cradle state."""
+        mqtt = CradlewiseMqtt()
+        dispatched = []
+        mqtt._on_state_update = lambda cid, state: dispatched.append(state)
+        cb = mqtt._make_rejected_callback("c1")
+        cb("$aws/things/c1/shadow/update/rejected", b'{"code":400,"message":"nope"}')
+        assert dispatched == []
 
     def test_extract_reported_get_accepted(self):
         data = {"state": {"reported": {"babyPresent": True}}}

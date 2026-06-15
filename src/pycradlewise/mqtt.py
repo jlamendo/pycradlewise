@@ -107,16 +107,20 @@ class CradlewiseMqtt:
     async def _subscribe_cradle(self, cradle_id: str) -> None:
         # get/accepted = response to our shadow/get; update/accepted = live pushes on
         # every shadow change (its "reported" is a delta, merged by the coordinator).
+        # update/rejected = the broker's response when one of OUR desired-state writes is
+        # refused — logged only, never merged into state.
         # NOTE: update/documents is NOT authorized for this cert's IoT policy — a denied
         # SUBSCRIBE makes the broker drop the whole connection. The app's
         # "<id>/cradle_state" topic is likewise unauthorized, so the alert-type fields it
         # carries are unavailable here — by design.
-        topics = (
-            f"$aws/things/{cradle_id}/shadow/get/accepted",
-            f"$aws/things/{cradle_id}/shadow/update/accepted",
+        state_cb = self._make_callback(cradle_id)
+        rejected_cb = self._make_rejected_callback(cradle_id)
+        subscriptions = (
+            (f"$aws/things/{cradle_id}/shadow/get/accepted", state_cb),
+            (f"$aws/things/{cradle_id}/shadow/update/accepted", state_cb),
+            (f"$aws/things/{cradle_id}/shadow/update/rejected", rejected_cb),
         )
-        callback = self._make_callback(cradle_id)
-        for topic in topics:
+        for topic, callback in subscriptions:
             try:
                 sub_future, _ = self._connection.subscribe(
                     topic=topic, qos=crt_mqtt.QoS.AT_LEAST_ONCE, callback=callback
@@ -138,6 +142,20 @@ class CradlewiseMqtt:
                 _LOGGER.debug("Failed to parse MQTT message on %s", topic)
 
         return _on_message
+
+    def _make_rejected_callback(self, cradle_id: str) -> Callable:
+        def _on_rejected(topic, payload, **kwargs):  # runs on the MQTT thread
+            # shadow/update/rejected carries {"code","message","clientToken"}, not state —
+            # surface it so a refused control write is diagnosable, but never merge it.
+            try:
+                detail = payload.decode(errors="replace")
+            except Exception:
+                detail = "<unreadable>"
+            _LOGGER.warning(
+                "Cradlewise shadow update rejected for %s: %s", cradle_id, detail
+            )
+
+        return _on_rejected
 
     @staticmethod
     def _extract_reported(topic: str, data: dict) -> dict | None:
@@ -162,6 +180,35 @@ class CradlewiseMqtt:
                 await asyncio.to_thread(pub_future.result, 5)
             except Exception:
                 _LOGGER.debug("Failed to request shadow for %s", cradle_id)
+
+    async def publish_desired(self, cradle_id: str, desired: dict) -> bool:
+        """Write a desired-state shadow update for one cradle.
+
+        Controls the crib exactly the way the official app does (its ``SendEvents``
+        helper): publish ``{"state": {"desired": <partial>}}`` to
+        ``$aws/things/<id>/shadow/update``. The crib reconciles desired→reported and
+        echoes the new reported state back on the update/accepted subscription we already
+        hold, so a caller can treat its local write as optimistic and let the next push
+        reconcile it. Returns True if the broker acknowledged the publish.
+        """
+        if not self._connection or not self._connected:
+            _LOGGER.warning("Cannot publish desired state: MQTT not connected")
+            return False
+        payload = json.dumps({"state": {"desired": desired}})
+        try:
+            pub_future, _ = self._connection.publish(
+                topic=f"$aws/things/{cradle_id}/shadow/update",
+                payload=payload,
+                qos=crt_mqtt.QoS.AT_LEAST_ONCE,
+            )
+            await asyncio.to_thread(pub_future.result, _OP_TIMEOUT)
+            _LOGGER.debug("Published desired for %s: %s", cradle_id, payload)
+            return True
+        except Exception:
+            _LOGGER.warning(
+                "Failed to publish desired state for %s", cradle_id, exc_info=True
+            )
+            return False
 
     def _on_interrupted(self, connection, error, **kwargs):
         _LOGGER.warning("MQTT connection interrupted: %s", error)

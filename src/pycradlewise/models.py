@@ -8,6 +8,38 @@ from typing import Any
 from .const import SLEEP_PHASE_MAP
 
 
+def shadow_get(state: dict[str, Any], path: str) -> Any:
+    """Read a dotted-path value out of a shadow ``state`` dict.
+
+    ``shadow_get(state, "actuator.amplitude")`` returns ``state["actuator"]["amplitude"]``
+    or ``None`` if any segment is missing or not a dict.
+    """
+    cur: Any = state
+    for part in path.split("."):
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(part)
+    return cur
+
+
+def shadow_desired(path: str, value: Any) -> dict[str, Any]:
+    """Build a nested desired-update dict from a dotted path and value.
+
+    ``shadow_desired("actuator.amplitude", 5)`` → ``{"actuator": {"amplitude": 5}}``.
+    Mirrors the per-field payloads the official app publishes (e.g. it wraps an
+    ``amplitude`` change as ``{"actuator": {"amplitude": v}}``).
+    """
+    parts = path.split(".")
+    out: dict[str, Any] = {}
+    cur = out
+    for part in parts[:-1]:
+        nxt: dict[str, Any] = {}
+        cur[part] = nxt
+        cur = nxt
+    cur[parts[-1]] = value
+    return out
+
+
 @dataclass
 class CradlewiseCradle:
     """Represents a Cradlewise crib."""
@@ -114,6 +146,10 @@ class CradlewiseCradle:
         if raw is not None:
             return SLEEP_PHASE_MAP.get(raw, f"unknown ({raw})")
         return self.state.get("babySleepPhase")
+
+    def get_value(self, path: str) -> Any:
+        """Read a dotted-path value from this cradle's shadow state."""
+        return shadow_get(self.state, path)
 
     def update_state(self, new_state: dict[str, Any]) -> None:
         """Merge partial state update (from MQTT delta)."""

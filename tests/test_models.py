@@ -2,7 +2,38 @@
 
 import pytest
 
-from pycradlewise.models import CradlewiseCradle, SleepAnalytics
+from pycradlewise.models import (
+    CradlewiseCradle,
+    SleepAnalytics,
+    shadow_desired,
+    shadow_get,
+)
+
+
+class TestShadowHelpers:
+    """Tests for the dotted-path shadow read/build helpers."""
+
+    def test_shadow_get_nested(self):
+        state = {"actuator": {"amplitude": 5}, "babyPresent": True}
+        assert shadow_get(state, "actuator.amplitude") == 5
+        assert shadow_get(state, "babyPresent") is True
+
+    def test_shadow_get_missing_returns_none(self):
+        assert shadow_get({"actuator": {}}, "actuator.on") is None
+        assert shadow_get({}, "a.b.c") is None
+        # a non-dict mid-path doesn't raise
+        assert shadow_get({"a": 1}, "a.b") is None
+
+    def test_shadow_desired_builds_nested(self):
+        assert shadow_desired("actuator.amplitude", 5) == {"actuator": {"amplitude": 5}}
+        assert shadow_desired("autoModeLockOn", True) == {"autoModeLockOn": True}
+        assert shadow_desired("a.b.c", "x") == {"a": {"b": {"c": "x"}}}
+
+    def test_get_value_method(self, sample_shadow_state):
+        cradle = CradlewiseCradle(cradle_id="c1", state=sample_shadow_state)
+        assert cradle.get_value("actuator.amplitude") == 3
+        assert cradle.get_value("soundSynth.color") == "white"
+        assert cradle.get_value("nope.missing") is None
 
 
 class TestCradlewiseCradle:
